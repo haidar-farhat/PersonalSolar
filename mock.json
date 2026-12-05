@@ -1,0 +1,7 @@
+{
+  "grid": "disconnected",
+  "soc": 68,
+  "discharge_w": 295,
+  "load_w": 224,
+  "solar_w": 0
+}

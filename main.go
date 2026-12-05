@@ -1,0 +1,146 @@
+package main
+
+import (
+ "context"
+ "crypto/subtle"
+ "encoding/json"
+ "errors"
+ "flag"
+ "fmt"
+ "io"
+ "log"
+ "net/http"
+ "os"
+ "os/signal"
+ "strconv"
+ "strings"
+ "sync"
+ "syscall"
+ "time"
+)
+
+type Config struct {
+ Listen string `json:"listen"`
+ Token string `json:"token"`
+ Poll int `json:"poll_seconds"`
+ Stale int `json:"stale_seconds"`
+ Capacity float64 `json:"capacity_kwh"`
+ Reserve float64 `json:"reserve_percent"`
+ Source string `json:"source"`
+ SourceToken string `json:"source_token"`
+}
+type Reading struct {
+ Grid string `json:"grid"`
+ SOC *float64 `json:"soc"`
+ Discharge *float64 `json:"discharge_w"`
+ Load *float64 `json:"load_w"`
+ Solar *float64 `json:"solar_w"`
+ Measured time.Time `json:"measured_at"`
+}
+type Event struct {
+ ID string `json:"id"`
+ From string `json:"from"`
+ To string `json:"to"`
+ At time.Time `json:"detected_at"`
+}
+type Store struct {
+ mu sync.RWMutex
+ r Reading
+ fetched time.Time
+ attempted time.Time
+ failure bool
+ baseline string
+ events []Event
+ history []Reading
+}
+func estimate(c Config, r Reading, watts *float64) (any,string) {
+ if c.Capacity<=0 || r.SOC==nil || watts==nil {return nil,"insufficient_data"}
+ if *r.SOC<=c.Reserve {return 0,"reserve_reached"}
+ if *watts<=0 {return nil,"not_discharging"}
+ return int(c.Capacity*1000*(*r.SOC-c.Reserve)/100 / *watts*60),"estimated"
+}
+func (s *Store) record(r Reading, now time.Time) {
+ s.mu.Lock(); defer s.mu.Unlock()
+ if r.Grid!="unknown" {
+  if s.baseline!="" && s.baseline!=r.Grid {
+   s.events=append(s.events,Event{fmt.Sprintf("%d",now.UnixNano()),s.baseline,r.Grid,now})
+   if len(s.events)>100 {s.events=s.events[1:]}
+  }
+  s.baseline=r.Grid
+ }
+ s.r=r;s.fetched=now;s.attempted=now;s.failure=false
+ s.history=append(s.history,r);if len(s.history)>206{s.history=s.history[1:]}
+}
+func fetch(ctx context.Context,c Config)(Reading,error){
+ var r Reading
+ var b []byte;var err error
+ if strings.HasPrefix(c.Source,"https://") {
+  req,e:=http.NewRequestWithContext(ctx,"GET",c.Source,nil);if e!=nil{return r,e}
+  if c.SourceToken!=""{req.Header.Set("Authorization","Bearer "+c.SourceToken)}
+  client:=&http.Client{Timeout:30*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return errors.New("redirect refused")}}
+  res,e:=client.Do(req);if e!=nil{return r,e};defer res.Body.Close()
+  if res.StatusCode!=200{return r,errors.New("provider HTTP error")}
+  b,err=io.ReadAll(io.LimitReader(res.Body,65537))
+ }else{
+  f,e:=os.Open(c.Source);if e!=nil{return r,e};defer f.Close()
+  b,err=io.ReadAll(io.LimitReader(f,65537))
+ }
+ if err!=nil||len(b)>65536{return r,errors.New("provider read failed")}
+ if err=json.Unmarshal(b,&r);err!=nil{return r,err}
+ if r.Grid!="connected"&&r.Grid!="disconnected"{r.Grid="unknown"}
+ if r.SOC!=nil&&(*r.SOC<0||*r.SOC>100){return r,errors.New("invalid SOC")}
+ now:=time.Now()
+ if r.Measured.IsZero(){
+  if strings.HasPrefix(c.Source,"https://"){return r,errors.New("missing measurement timestamp")}
+  r.Measured=now
+ }
+ if now.Sub(r.Measured)>time.Duration(c.Stale)*time.Second||r.Measured.After(now.Add(time.Minute)){return r,errors.New("invalid or stale measurement")}
+ return r,nil
+}
+func poll(ctx context.Context,c Config,s *Store){
+ ticker:=time.NewTicker(time.Duration(c.Poll)*time.Second);defer ticker.Stop()
+ for {
+  r,e:=fetch(ctx,c);now:=time.Now()
+  if e!=nil{s.mu.Lock();s.failure=true;s.attempted=now;s.mu.Unlock();log.Print("provider unavailable")}else{s.record(r,now)}
+  select{case <-ctx.Done():return;case <-ticker.C:}
+ }
+}
+func handler(c Config,s *Store)http.Handler{
+ return http.HandlerFunc(func(w http.ResponseWriter,q *http.Request){
+  w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store")
+  send:=func(code int,v any){w.WriteHeader(code);_ = json.NewEncoder(w).Encode(v)}
+  if subtle.ConstantTimeCompare([]byte(q.Header.Get("Authorization")),[]byte("Bearer "+c.Token))!=1{send(401,map[string]string{"error":"unauthorized"});return}
+  if q.Method!="GET"{w.Header().Set("Allow","GET");send(405,map[string]string{"error":"method not allowed"});return}
+  s.mu.RLock();defer s.mu.RUnlock()
+  stale:=s.fetched.IsZero()||time.Since(s.r.Measured)>time.Duration(c.Stale)*time.Second
+  if q.URL.Path=="/api/health"{send(200,map[string]any{"stale":stale,"provider_error":s.failure,"last_success":s.fetched,"last_attempt":s.attempted});return}
+  if s.fetched.IsZero(){send(503,map[string]string{"error":"no readings"});return}
+  r:=s.r;grid:=r.Grid;if stale||s.failure{grid="unknown"}
+  minutes,state:=estimate(c,r,r.Discharge);if stale{minutes=nil;state="stale_data"}
+  var data any
+  switch q.URL.Path{
+  case "/api/status":data=map[string]any{"reading":r,"grid":grid,"runtime_minutes":minutes,"estimation_status":state}
+  case "/api/grid":data=map[string]any{"state":grid}
+  case "/api/grid/events":data=append([]Event{},s.events...)
+  case "/api/history":data=s.history
+  case "/api/battery","/api/battery/estimate":data=map[string]any{"soc":r.SOC,"discharge_w":r.Discharge,"runtime_minutes":minutes,"estimation_status":state,"capacity_kwh":c.Capacity,"reserve_percent":c.Reserve}
+  case "/api/solar":data=map[string]any{"production_w":r.Solar}
+  case "/api/load":data=map[string]any{"consumption_w":r.Load}
+  case "/api/simulate":
+   v,e:=strconv.ParseFloat(q.URL.Query().Get("watts"),64);if e!=nil||!(v>0&&v<=100000){send(400,map[string]string{"error":"watts must be between 0 and 100000"});return}
+   m,st:=estimate(c,r,&v);if stale{m=nil;st="stale_data"};data=map[string]any{"runtime_minutes":m,"estimation_status":st,"watts":v}
+  default:send(404,map[string]string{"error":"not found"});return
+  }
+  send(200,map[string]any{"data":data,"stale":stale,"provider_error":s.failure,"measured_at":r.Measured,"fetched_at":s.fetched})
+ })
+}
+func main(){
+ path:=flag.String("config","config.json","configuration file");flag.Parse()
+ b,e:=os.ReadFile(*path);if e!=nil{log.Fatal("cannot read config")}
+ var c Config;if json.Unmarshal(b,&c)!=nil||c.Token==""||c.Poll<1||c.Stale<c.Poll||c.Reserve<0||c.Reserve>100||c.Capacity<0||c.Source==""||c.Listen==""{log.Fatal("invalid config")}
+ ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+ s:=&Store{};go poll(ctx,c,s)
+ srv:=&http.Server{Addr:c.Listen,Handler:handler(c,s),ReadHeaderTimeout:5*time.Second,WriteTimeout:10*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:8192}
+ go func(){<-ctx.Done();shutdown,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel();_ = srv.Shutdown(shutdown)}()
+ if e=srv.ListenAndServe();e!=nil&&e!=http.ErrServerClosed{log.Fatal(e)}
+}

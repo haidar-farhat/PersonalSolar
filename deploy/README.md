@@ -1,0 +1,4 @@
+# OpenWrt deployment (manual, not yet hardware tested)
+Check uname -m, ubus call system board, free, df -h. Choose exact GOARCH and endianness; for example arm64: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o personalsolar .
+Copy executable to /usr/bin/personalsolar, init script to /etc/init.d/personalsolar, configuration to /etc/personalsolar/config.json (chmod 600), and mock file to /etc/personalsolar/mock.json. Set source to absolute path. Set listen to the spare router LAN IP and a strong unique token. chmod +x executable and init script. Start with /etc/init.d/personalsolar start, enable after validating. Do not open WAN ports or alter DHCP/firewall automatically.
+Core history disappears at restart. HTTPS provider requires CA certificates, correct clock and internet. No Windows runtime.

@@ -1,0 +1,10 @@
+{
+  "listen": "127.0.0.1:8080",
+  "token": "change-this-token",
+  "poll_seconds": 420,
+  "stale_seconds": 900,
+  "capacity_kwh": 0,
+  "reserve_percent": 20,
+  "source": "mock.json",
+  "source_token": ""
+}

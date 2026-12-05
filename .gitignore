@@ -1,0 +1,5 @@
+config.json
+*.db
+*.db-*
+/bin/
+/session/
