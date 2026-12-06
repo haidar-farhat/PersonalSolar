@@ -25,6 +25,8 @@ type DeyeConfig struct {
 	Serial           string `json:"device_sn"`
 	SOCKey           string `json:"soc_key"`
 	SolarKey         string `json:"solar_key"`
+	GridPowerKey     string `json:"grid_power_key"`
+	SolarTodayKey    string `json:"solar_today_key"`
 	LoadKey          string `json:"load_key"`
 	BatteryKey       string `json:"battery_power_key"`
 	DischargeSign    int    `json:"discharge_sign"`
@@ -187,6 +189,12 @@ func (d *deyeClient) latest(ctx context.Context) (Reading, []deyePoint, error) {
 			r := Reading{Grid: "unknown", Measured: time.Unix(device.CollectionTime, 0).UTC(),
 				SOC: deyeNumber(points, c.SOCKey, false), Solar: deyeNumber(points, c.SolarKey, true),
 				Load: deyeNumber(points, c.LoadKey, true), Discharge: deyeNumber(points, c.BatteryKey, true)}
+			r.GridPower = deyeNumber(points, c.GridPowerKey, true)
+			if point, ok := points[c.SolarTodayKey]; c.SolarTodayKey != "" && ok && strings.EqualFold(strings.TrimSpace(point.Unit), "kWh") {
+				if value, err := strconv.ParseFloat(strings.TrimSpace(point.Value), 64); err == nil && value >= 0 && !math.IsInf(value, 0) {
+					r.SolarToday = &value
+				}
+			}
 			if r.Discharge != nil {
 				*r.Discharge *= float64(c.DischargeSign)
 			}

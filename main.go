@@ -32,12 +32,14 @@ type Config struct {
 	SourceToken string          `json:"source_token"`
 }
 type Reading struct {
-	Grid      string    `json:"grid"`
-	SOC       *float64  `json:"soc"`
-	Discharge *float64  `json:"discharge_w"`
-	Load      *float64  `json:"load_w"`
-	Solar     *float64  `json:"solar_w"`
-	Measured  time.Time `json:"measured_at"`
+	Grid       string    `json:"grid"`
+	SOC        *float64  `json:"soc"`
+	Discharge  *float64  `json:"discharge_w"`
+	Load       *float64  `json:"load_w"`
+	Solar      *float64  `json:"solar_w"`
+	GridPower  *float64  `json:"grid_w,omitempty"`
+	SolarToday *float64  `json:"solar_today_kwh,omitempty"`
+	Measured   time.Time `json:"measured_at"`
 }
 type Event struct {
 	ID   string    `json:"id"`

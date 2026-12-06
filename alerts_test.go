@@ -64,3 +64,14 @@ func TestAlertsRetryAndRearm(t *testing.T) {
 		t.Fatal("restoration alert did not include the full status")
 	}
 }
+
+func TestOutageStatusIncludesBatteryETA(t *testing.T) {
+	soc, watts, grid, today := 60.0, 500.0, 0.0, 2.7
+	r := Reading{Grid: "disconnected", SOC: &soc, Discharge: &watts, GridPower: &grid, SolarToday: &today}
+	message := formatSolarStatus(Config{Capacity: 10, Reserve: 20}, r)
+	for _, expected := range []string{"discharging 500 W", "grid power 0 W", "solar today 2.70 kWh", "~8h 00m to 20% reserve"} {
+		if !strings.Contains(message, expected) {
+			t.Errorf("missing %q in %q", expected, message)
+		}
+	}
+}

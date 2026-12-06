@@ -37,7 +37,7 @@ func (a *alertState) observe(c Config, r Reading) {
 	at := r.Measured.UTC().Format(time.RFC3339)
 	if r.Grid == "connected" || r.Grid == "disconnected" {
 		if a.grid != "" && a.grid != r.Grid {
-			a.gridMessage = fmt.Sprintf("Grid %s → %s (sample %s)\n%s", a.grid, r.Grid, at, formatSolarStatus(c, r))
+			a.gridMessage = fmt.Sprintf("Grid %s → %s\n%s", a.grid, r.Grid, formatSolarStatus(c, r))
 		}
 		a.grid = r.Grid
 	}
@@ -86,14 +86,49 @@ func formatSolarStatus(c Config, r Reading) string {
 	if r.SOC != nil {
 		result += fmt.Sprintf(", battery %.1f%%", *r.SOC)
 	}
+	if r.Discharge != nil {
+		switch {
+		case *r.Discharge < 0:
+			result += fmt.Sprintf(" (charging %.0f W)", -*r.Discharge)
+		case *r.Discharge > 0:
+			result += fmt.Sprintf(" (discharging %.0f W)", *r.Discharge)
+		default:
+			result += " (idle)"
+		}
+	}
+	if r.GridPower != nil {
+		result += fmt.Sprintf(", grid power %.0f W", *r.GridPower)
+	}
 	if r.Solar != nil {
 		result += fmt.Sprintf(", solar %.0f W", *r.Solar)
 	}
 	if r.Load != nil {
 		result += fmt.Sprintf(", inverter load %.0f W", *r.Load)
 	}
-	if minutes, state := estimate(c, r, r.Discharge); state == "estimated" || state == "reserve_reached" {
-		result += fmt.Sprintf(", %v minutes to reserve", minutes)
+	if r.SolarToday != nil {
+		result += fmt.Sprintf(", solar today %.2f kWh", *r.SolarToday)
 	}
-	return result + "."
+	minutes, state := estimate(c, r, r.Discharge)
+	switch state {
+	case "estimated":
+		duration := minutes.(int)
+		result += fmt.Sprintf("\nBattery ETA: ~%dh %02dm to %.0f%% reserve at current draw", duration/60, duration%60, c.Reserve)
+	case "reserve_reached":
+		result += fmt.Sprintf("\nBattery reserve reached (%.0f%%)", c.Reserve)
+	default:
+		if r.Grid == "disconnected" {
+			switch {
+			case c.Capacity <= 0:
+				result += "\nBattery ETA unavailable until rated capacity is configured"
+			case state == "not_discharging":
+				result += "\nBattery ETA unavailable while the battery is not discharging"
+			default:
+				result += "\nBattery ETA unavailable without battery charge and draw"
+			}
+		}
+	}
+	if !r.Measured.IsZero() {
+		result += fmt.Sprintf("\nSample: %s", r.Measured.UTC().Format("2006-01-02 15:04 UTC"))
+	}
+	return result
 }
