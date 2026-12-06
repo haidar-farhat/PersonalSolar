@@ -15,6 +15,7 @@ build() {
 build arm64 arm64 whatsapp
 build amd64 amd64 whatsapp
 build arm armv7 whatsapp
+GOARM=5,softfloat build arm armv5 whatsapp
 build mips mips core
 build mipsle mipsle core
 cp deploy/personalsolar "$out/personalsolar.init"

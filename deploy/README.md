@@ -22,6 +22,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags whatsapp -trimpath -ldflags
 | AArch64 | `GOARCH=arm64` | Supported build |
 | x86-64 | `GOARCH=amd64` | Supported build |
 | ARMv7 | `GOARCH=arm GOARM=7` | Supported build |
+| ARMv5 (Kirkwood / `arm_xscale`) | `GOARCH=arm GOARM=5,softfloat` | Supported build |
 | Little-endian MIPS32 | `GOARCH=mipsle GOMIPS=softfloat` | Core only |
 | Big-endian MIPS32 | `GOARCH=mips GOMIPS=softfloat` | Core only |
 

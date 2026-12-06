@@ -76,6 +76,7 @@ main() {
     case "$(uname -m)" in
         aarch64) target=arm64 ;;
         x86_64) target=amd64 ;;
+        armv5tel|armv5tejl|armv5l) target=armv5 ;;
         armv7l) target=armv7 ;;
         mips|mipsel)
             case "${DISTRIB_ARCH:-}" in
