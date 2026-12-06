@@ -32,11 +32,12 @@ type alertState struct {
 	batteryMessage string
 }
 
-func (a *alertState) observe(r Reading, threshold float64) {
+func (a *alertState) observe(c Config, r Reading) {
+	threshold := c.WhatsApp.LowBattery
 	at := r.Measured.UTC().Format(time.RFC3339)
 	if r.Grid == "connected" || r.Grid == "disconnected" {
 		if a.grid != "" && a.grid != r.Grid {
-			a.gridMessage = fmt.Sprintf("PersonalSolar grid %s (sample %s).", r.Grid, at)
+			a.gridMessage = fmt.Sprintf("Grid %s → %s (sample %s)\n%s", a.grid, r.Grid, at, formatSolarStatus(c, r))
 		}
 		a.grid = r.Grid
 	}
@@ -56,7 +57,7 @@ func (a *alertState) flush(ctx context.Context, client messenger) {
 		if *message == "" {
 			continue
 		}
-		attempt, cancel := context.WithTimeout(ctx, 8*time.Second)
+		attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := client.send(attempt, *message)
 		cancel()
 		if err != nil {
@@ -73,6 +74,10 @@ func solarStatus(c Config, s *Store) string {
 	if s.failure || r.Measured.IsZero() || time.Since(r.Measured) > time.Duration(c.Stale)*time.Second {
 		return "PersonalSolar telemetry unavailable or stale."
 	}
+	return formatSolarStatus(c, r)
+}
+
+func formatSolarStatus(c Config, r Reading) string {
 	label := "PersonalSolar"
 	if c.Source == "deye" {
 		label += " Deye"

@@ -169,7 +169,7 @@ func poll(ctx context.Context, c Config, s *Store, provider func(context.Context
 			if r.Measured.After(s.r.Measured) {
 				s.record(r, now)
 				if messages != nil {
-					alerts.observe(r, c.WhatsApp.LowBattery)
+					alerts.observe(c, r)
 				}
 			} else {
 				s.mu.Lock()
