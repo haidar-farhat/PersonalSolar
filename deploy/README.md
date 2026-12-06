@@ -1,6 +1,16 @@
 # OpenWrt installation
 
-From a root SSH terminal on OpenWrt with curl, a CA bundle and Internet access, run the installer after a GitHub release is published.
+Use a root SSH terminal on OpenWrt. The installer requires Internet access, `curl`, and the CA bundle. Install missing packages using the package manager on the router.
+
+```sh
+if command -v apk >/dev/null 2>&1; then
+    apk update && apk add curl ca-bundle
+else
+    opkg update && opkg install curl ca-bundle
+fi
+```
+
+Run the installer for the latest published release. To run features available only on `main`, use the cross-build instructions below.
 
 ```sh
 curl -fsSL https://github.com/haidar-farhat/PersonalSolar/releases/latest/download/install.sh -o /tmp/personalsolar-install.sh && sh /tmp/personalsolar-install.sh
