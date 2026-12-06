@@ -34,6 +34,14 @@ func TestSelfChatFilter(t *testing.T) {
 			t.Errorf("%+v: got %v", c, got)
 		}
 	}
+	source := types.MessageSource{Chat: lid, RecipientAlt: own, Sender: own, IsFromMe: true}
+	if !isSelfChat(source, own, types.EmptyJID) {
+		t.Fatal("self-chat should accept the account's alternate recipient address")
+	}
+	source.Chat, source.RecipientAlt = other, types.EmptyJID
+	if isSelfChat(source, own, lid) {
+		t.Fatal("a message sent to another chat must be ignored")
+	}
 }
 
 func TestSessionStoreReopens(t *testing.T) {

@@ -92,24 +92,26 @@ func openWhatsApp(ctx context.Context, c WhatsAppConfig, pair bool, status func(
 		wa.close()
 		return nil, errors.New("WhatsApp session needs -pair-whatsapp")
 	}
-	ownJID, ownLID := device.GetJID(), device.GetLID()
 	started := time.Now().Truncate(time.Second)
-	commands := make(chan struct{}, 1)
+	commands := make(chan types.JID, 1)
 	wa.client.AddEventHandler(func(raw any) {
 		switch event := raw.(type) {
+		case *events.Connected:
+			log.Print("WhatsApp connected")
 		case *events.LoggedOut:
 			log.Print("WhatsApp session logged out; pair again from a private terminal")
 		case *events.Message:
-			if !isSelfChat(event.Info.MessageSource, ownJID, ownLID) || event.Info.Timestamp.Before(started) {
-				return
-			}
 			command := event.Message.GetConversation()
 			if command == "" {
 				command = event.Message.GetExtendedTextMessage().GetText()
 			}
 			if strings.EqualFold(strings.TrimSpace(command), "!solar") {
+				if !isSelfChat(event.Info.MessageSource, device.GetJID(), device.GetLID()) || event.Info.Timestamp.Before(started) {
+					return
+				}
+				log.Print("WhatsApp self-chat status requested")
 				select {
-				case commands <- struct{}{}:
+				case commands <- event.Info.Chat.ToNonAD():
 				default:
 				}
 			}
@@ -125,9 +127,9 @@ func openWhatsApp(ctx context.Context, c WhatsAppConfig, pair bool, status func(
 			select {
 			case <-ctx.Done():
 				return
-			case <-commands:
+			case chat := <-commands:
 				attempt, cancel := context.WithTimeout(ctx, 8*time.Second)
-				if err := wa.send(attempt, status()); err != nil && ctx.Err() == nil {
+				if err := wa.sendTo(attempt, chat, status()); err != nil && ctx.Err() == nil {
 					log.Print("WhatsApp status reply failed")
 				}
 				cancel()
@@ -142,7 +144,9 @@ func isSelfChat(source types.MessageSource, ownJID, ownLID types.JID) bool {
 		jid = jid.ToNonAD()
 		return !jid.IsEmpty() && (jid == ownJID.ToNonAD() || jid == ownLID.ToNonAD())
 	}
-	return source.IsFromMe && !source.IsGroup && own(source.Chat) && own(source.Sender)
+	return source.IsFromMe && !source.IsGroup &&
+		(own(source.Chat) || own(source.RecipientAlt)) &&
+		(own(source.Sender) || own(source.SenderAlt))
 }
 
 func (wa *whatsappClient) pair(ctx context.Context) error {
@@ -174,10 +178,13 @@ func (wa *whatsappClient) pair(ctx context.Context) error {
 }
 
 func (wa *whatsappClient) send(ctx context.Context, text string) error {
+	return wa.sendTo(ctx, wa.client.Store.GetJID().ToNonAD(), text)
+}
+
+func (wa *whatsappClient) sendTo(ctx context.Context, to types.JID, text string) error {
 	if !wa.client.IsLoggedIn() {
 		return errors.New("WhatsApp disconnected")
 	}
-	to := wa.client.Store.GetJID().ToNonAD()
 	if to.IsEmpty() {
 		return errors.New("WhatsApp self-chat address unavailable")
 	}
