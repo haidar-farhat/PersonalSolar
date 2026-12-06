@@ -93,6 +93,7 @@ func openWhatsApp(ctx context.Context, c WhatsAppConfig, pair bool, status func(
 		return nil, errors.New("WhatsApp session needs -pair-whatsapp")
 	}
 	started := time.Now().Truncate(time.Second)
+	diagnostics := os.Getenv("PERSONALSOLAR_WHATSAPP_DIAGNOSTICS") == "1"
 	commands := make(chan types.JID, 1)
 	wa.client.AddEventHandler(func(raw any) {
 		switch event := raw.(type) {
@@ -100,13 +101,23 @@ func openWhatsApp(ctx context.Context, c WhatsAppConfig, pair bool, status func(
 			log.Print("WhatsApp connected")
 		case *events.LoggedOut:
 			log.Print("WhatsApp session logged out; pair again from a private terminal")
+		case *events.UndecryptableMessage:
+			if diagnostics {
+				log.Printf("WhatsApp delivery could not be decrypted (from own account: %t)", event.Info.IsFromMe)
+			}
 		case *events.Message:
 			command := event.Message.GetConversation()
 			if command == "" {
 				command = event.Message.GetExtendedTextMessage().GetText()
 			}
-			if strings.EqualFold(strings.TrimSpace(command), "!solar") {
-				if !isSelfChat(event.Info.MessageSource, device.GetJID(), device.GetLID()) || event.Info.Timestamp.Before(started) {
+			matches := strings.EqualFold(strings.TrimSpace(command), "!solar")
+			self := isSelfChat(event.Info.MessageSource, device.GetJID(), device.GetLID())
+			fresh := !event.Info.Timestamp.Before(started)
+			if diagnostics && (matches || event.Info.IsFromMe) {
+				log.Printf("WhatsApp delivery received (command: %t, from own account: %t, verified self-chat: %t, fresh: %t)", matches, event.Info.IsFromMe, self, fresh)
+			}
+			if matches {
+				if !self || !fresh {
 					return
 				}
 				log.Print("WhatsApp self-chat status requested")
@@ -128,7 +139,7 @@ func openWhatsApp(ctx context.Context, c WhatsAppConfig, pair bool, status func(
 			case <-ctx.Done():
 				return
 			case chat := <-commands:
-				attempt, cancel := context.WithTimeout(ctx, 8*time.Second)
+				attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 				if err := wa.sendTo(attempt, chat, status()); err != nil && ctx.Err() == nil {
 					log.Print("WhatsApp status reply failed")
 				}
@@ -188,7 +199,10 @@ func (wa *whatsappClient) sendTo(ctx context.Context, to types.JID, text string)
 	if to.IsEmpty() {
 		return errors.New("WhatsApp self-chat address unavailable")
 	}
-	_, err := wa.client.SendMessage(ctx, to, &waE2E.Message{Conversation: proto.String(text)})
+	response, err := wa.client.SendMessage(ctx, to, &waE2E.Message{Conversation: proto.String(text)})
+	if os.Getenv("PERSONALSOLAR_WHATSAPP_DIAGNOSTICS") == "1" {
+		log.Printf("WhatsApp send finished (accepted: %t, deadline exceeded: %t, timings: %+v)", err == nil, errors.Is(err, context.DeadlineExceeded), response.DebugTimings)
+	}
 	return err
 }
 
