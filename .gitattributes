@@ -1,0 +1,2 @@
+*.sh text eol=lf
+deploy/personalsolar text eol=lf
