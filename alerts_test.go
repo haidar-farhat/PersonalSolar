@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ type fakeMessenger struct {
 }
 
 func (f *fakeMessenger) close() {}
-func (f *fakeMessenger) send(_ context.Context, msg string) error {
+func (f *fakeMessenger) send(_ context.Context, _ string, msg string) error {
 	if f.offline {
 		return errors.New("offline")
 	}
@@ -29,20 +30,21 @@ func TestAlertsRetryAndRearm(t *testing.T) {
 	solar := 173.0
 	c := Config{Source: "deye", WhatsApp: &WhatsAppConfig{LowBattery: 20}}
 	r := Reading{Grid: "connected", SOC: &high, Solar: &solar, Measured: time.Now()}
-	alerts.observe(c, r)
+	alerts.observe(c, r, false)
 	r.Grid = "unknown"
-	alerts.observe(c, r)
-	if alerts.gridMessage != "" || alerts.batteryMessage != "" {
+	alerts.observe(c, r, false)
+	if len(alerts.Outbox) != 0 {
 		t.Fatal("false startup or unknown alert")
 	}
 	r.Grid = "disconnected"
 	r.SOC = &low
-	alerts.observe(c, r)
-	alerts.flush(context.Background(), fake)
+	r.Measured = r.Measured.Add(time.Minute)
+	alerts.observe(c, r, false)
+	alerts.sendNext(context.Background(), fake)
 	fake.offline = false
-	alerts.flush(context.Background(), fake)
-	alerts.observe(c, r)
-	alerts.flush(context.Background(), fake)
+	alerts.sendNext(context.Background(), fake)
+	alerts.observe(c, r, false)
+	alerts.sendNext(context.Background(), fake)
 	if len(fake.sent) != 2 || !strings.Contains(fake.sent[0], "disconnected") || !strings.Contains(fake.sent[1], "battery low") {
 		t.Fatal(fake.sent)
 	}
@@ -51,17 +53,52 @@ func TestAlertsRetryAndRearm(t *testing.T) {
 	}
 	r.Grid = "connected"
 	r.SOC = &recovered
-	alerts.observe(c, r)
-	alerts.flush(context.Background(), fake)
+	r.Measured = r.Measured.Add(time.Minute)
+	alerts.observe(c, r, false)
+	alerts.sendNext(context.Background(), fake)
 	r.SOC = &low
-	alerts.observe(c, r)
-	alerts.flush(context.Background(), fake)
+	alerts.observe(c, r, false)
+	alerts.sendNext(context.Background(), fake)
 	if len(fake.sent) != 4 || !strings.Contains(fake.sent[2], "grid connected") || !strings.Contains(fake.sent[3], "battery low") {
 		t.Fatal(fake.sent)
 	}
 	r.SOC = &recovered
 	if !strings.HasSuffix(fake.sent[2], formatSolarStatus(c, r)) {
 		t.Fatal("restoration alert did not include the full status")
+	}
+}
+
+func TestAlertQueueSurvivesRestart(t *testing.T) {
+	c := Config{Source: "deye", WhatsApp: &WhatsAppConfig{LowBattery: 20}}
+	state := alertState{Source: alertSource(c)}
+	path := filepath.Join(t.TempDir(), "session", "alerts.json")
+	r := Reading{Grid: "connected", Measured: time.Now()}
+	state.observe(c, r, false)
+	if err := saveAlerts(path, state); err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadAlerts(path, alertSource(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Grid = "disconnected"
+	r.Measured = r.Measured.Add(time.Minute)
+	state.observe(c, r, true)
+	if len(state.Outbox) != 1 || !strings.Contains(state.Outbox[0].Text, "connected → disconnected") {
+		t.Fatalf("expected a transition across restart, got %+v", state.Outbox)
+	}
+	id := state.Outbox[0].ID
+	if err = saveAlerts(path, state); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := loadAlerts(path, alertSource(c))
+	if err != nil || len(reloaded.Outbox) != 1 || reloaded.Outbox[0].ID != id {
+		t.Fatalf("queued message changed across restart: %+v (%v)", reloaded.Outbox, err)
+	}
+	reloaded.observe(c, r, true)
+	reloaded.observe(c, r, true)
+	if len(reloaded.Outbox) != 2 || reloaded.Outbox[1].Kind != "startup" {
+		t.Fatalf("expected one startup summary after repeated boots: %+v", reloaded.Outbox)
 	}
 }
 

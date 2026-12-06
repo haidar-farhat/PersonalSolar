@@ -188,18 +188,22 @@ func (wa *whatsappClient) pair(ctx context.Context) error {
 	return errors.New("WhatsApp pairing ended before success")
 }
 
-func (wa *whatsappClient) send(ctx context.Context, text string) error {
-	return wa.sendTo(ctx, wa.client.Store.GetJID().ToNonAD(), text)
+func (wa *whatsappClient) send(ctx context.Context, id, text string) error {
+	to := wa.client.Store.GetLID().ToNonAD()
+	if to.IsEmpty() {
+		to = wa.client.Store.GetJID().ToNonAD()
+	}
+	return wa.sendTo(ctx, to, text, whatsmeow.SendRequestExtra{ID: id})
 }
 
-func (wa *whatsappClient) sendTo(ctx context.Context, to types.JID, text string) error {
+func (wa *whatsappClient) sendTo(ctx context.Context, to types.JID, text string, extra ...whatsmeow.SendRequestExtra) error {
 	if !wa.client.IsLoggedIn() {
 		return errors.New("WhatsApp disconnected")
 	}
 	if to.IsEmpty() {
 		return errors.New("WhatsApp self-chat address unavailable")
 	}
-	response, err := wa.client.SendMessage(ctx, to, &waE2E.Message{Conversation: proto.String(text)})
+	response, err := wa.client.SendMessage(ctx, to, &waE2E.Message{Conversation: proto.String(text)}, extra...)
 	if os.Getenv("PERSONALSOLAR_WHATSAPP_DIAGNOSTICS") == "1" {
 		log.Printf("WhatsApp send finished (accepted: %t, deadline exceeded: %t, timings: %+v)", err == nil, errors.Is(err, context.DeadlineExceeded), response.DebugTimings)
 	}

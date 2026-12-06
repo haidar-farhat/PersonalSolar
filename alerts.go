@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -21,50 +22,87 @@ func (c WhatsAppConfig) validate() error {
 }
 
 type messenger interface {
-	send(context.Context, string) error
+	send(context.Context, string, string) error
 	close()
 }
 
 type alertState struct {
-	grid           string
-	low            bool
-	gridMessage    string
-	batteryMessage string
+	Source string        `json:"source"`
+	Grid   string        `json:"grid"`
+	GridAt time.Time     `json:"grid_at"`
+	Low    bool          `json:"low"`
+	Outbox []queuedAlert `json:"outbox"`
 }
 
-func (a *alertState) observe(c Config, r Reading) {
+type queuedAlert struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+const maxQueuedAlerts = 32
+
+func (a *alertState) enqueue(kind, text string) {
+	var randomID [9]byte
+	_, _ = rand.Read(randomID[:])
+	if len(a.Outbox) >= maxQueuedAlerts {
+		a.Outbox = a.Outbox[1:]
+	}
+	a.Outbox = append(a.Outbox, queuedAlert{ID: fmt.Sprintf("3EB0%X", randomID), Kind: kind, Text: text})
+}
+
+func (a *alertState) observe(c Config, r Reading, startup bool) bool {
+	oldGrid, oldLow := a.Grid, a.Low
 	threshold := c.WhatsApp.LowBattery
 	at := r.Measured.UTC().Format(time.RFC3339)
-	if r.Grid == "connected" || r.Grid == "disconnected" {
-		if a.grid != "" && a.grid != r.Grid {
-			a.gridMessage = fmt.Sprintf("Grid %s → %s\n%s", a.grid, r.Grid, formatSolarStatus(c, r))
-		}
-		a.grid = r.Grid
+	transition := false
+	if (r.Grid == "connected" || r.Grid == "disconnected") && r.Measured.After(a.GridAt) && a.Grid != r.Grid {
+		transition = a.Grid != ""
+		a.Grid, a.GridAt = r.Grid, r.Measured
+	}
+	if startup {
+		// A new boot replaces any undelivered startup summary with a newer one.
+		a.removeKind("startup")
+	}
+	if transition {
+		a.enqueue("grid", fmt.Sprintf("Grid %s → %s\n%s", oldGrid, r.Grid, formatSolarStatus(c, r)))
+	} else if startup {
+		a.enqueue("startup", "PersonalSolar back online\n"+formatSolarStatus(c, r))
 	}
 	if r.SOC != nil {
-		if !a.low && *r.SOC <= threshold {
-			a.low = true
-			a.batteryMessage = fmt.Sprintf("PersonalSolar battery low: %.1f%% (sample %s).", *r.SOC, at)
-		} else if a.low && *r.SOC >= threshold+min(2, 100-threshold) {
-			a.low = false
-			a.batteryMessage = ""
+		if !a.Low && *r.SOC <= threshold {
+			a.Low = true
+			a.enqueue("battery", fmt.Sprintf("PersonalSolar battery low: %.1f%% (sample %s).", *r.SOC, at))
+		} else if a.Low && *r.SOC >= threshold+min(2, 100-threshold) {
+			a.Low = false
+			a.removeKind("battery")
 		}
 	}
+	return startup || oldGrid != a.Grid || oldLow != a.Low
 }
 
-func (a *alertState) flush(ctx context.Context, client messenger) {
-	for _, message := range []*string{&a.gridMessage, &a.batteryMessage} {
-		if *message == "" {
-			continue
+func (a *alertState) removeKind(kind string) {
+	kept := a.Outbox[:0]
+	for _, message := range a.Outbox {
+		if message.Kind != kind {
+			kept = append(kept, message)
 		}
-		attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := client.send(attempt, *message)
-		cancel()
-		if err != nil {
-			return
-		}
-		*message = ""
 	}
+	a.Outbox = kept
+}
+
+func (a *alertState) sendNext(ctx context.Context, client messenger) bool {
+	if len(a.Outbox) == 0 {
+		return false
+	}
+	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	message := a.Outbox[0]
+	if client.send(attempt, message.ID, message.Text) != nil {
+		return false
+	}
+	a.Outbox = a.Outbox[1:]
+	return true
 }
 
 func solarStatus(c Config, s *Store) string {

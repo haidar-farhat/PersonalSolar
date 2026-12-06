@@ -151,49 +151,89 @@ func validateReading(c Config, r Reading, now time.Time) (Reading, error) {
 	return r, nil
 }
 func poll(ctx context.Context, c Config, s *Store, provider func(context.Context) (Reading, error), messages messenger) {
-	ticker := time.NewTicker(time.Duration(c.Poll) * time.Second)
-	defer ticker.Stop()
+	pollTimer := time.NewTimer(0)
+	defer pollTimer.Stop()
+	sendTimer := time.NewTimer(time.Hour)
+	sendTimer.Stop()
+	defer sendTimer.Stop()
+	var sendC <-chan time.Time
+	var nextSend time.Time
+	var alertPath string
 	var alerts alertState
-	for {
-		r, e := provider(ctx)
-		now := time.Now()
-		if e != nil {
-			s.mu.Lock()
-			s.failure = true
-			s.attempted = now
-			s.mu.Unlock()
-			if c.Source == "deye" {
-				log.Printf("Deye provider unavailable: %v", e)
-			} else {
-				log.Print("provider unavailable")
+	if c.WhatsApp != nil {
+		alertPath = c.WhatsApp.SessionDB + ".alerts.json"
+		var err error
+		alerts, err = loadAlerts(alertPath, alertSource(c))
+		if err != nil {
+			log.Printf("Could not load queued alerts: %v", err)
+		}
+		s.mu.Lock()
+		s.baseline = alerts.Grid
+		s.mu.Unlock()
+	}
+	startup, dirty := true, false
+	saveQueue := func() bool {
+		if dirty {
+			if err := saveAlerts(alertPath, alerts); err != nil {
+				log.Printf("Could not save queued alerts: %v", err)
+				return false
 			}
-		} else if !r.Measured.Before(s.r.Measured) {
-			if r.Measured.After(s.r.Measured) {
-				s.record(r, now)
-				if messages != nil {
-					alerts.observe(c, r)
+			dirty = false
+		}
+		return true
+	}
+	for {
+		if sendC == nil && (dirty || (messages != nil && len(alerts.Outbox) != 0)) {
+			sendTimer.Reset(max(0, time.Until(nextSend)))
+			sendC = sendTimer.C
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-sendC:
+			sendC = nil
+			nextSend = time.Now().Add(time.Minute)
+			if saveQueue() && messages != nil && alerts.sendNext(ctx, messages) {
+				dirty = true
+				saveQueue()
+				if len(alerts.Outbox) == 0 {
+					nextSend = time.Time{}
 				}
-			} else {
+			}
+		case started := <-pollTimer.C:
+			r, err := provider(ctx)
+			now := time.Now()
+			interval := time.Duration(c.Poll) * time.Second
+			if err == nil && r.Measured.Before(s.r.Measured) {
+				err = errors.New("provider measurement moved backwards")
+			}
+			switch {
+			case err != nil:
+				s.mu.Lock()
+				s.failure = true
+				s.attempted = now
+				s.mu.Unlock()
+				if c.Source == "deye" {
+					log.Printf("Deye provider unavailable: %v", err)
+				} else {
+					log.Print("provider unavailable")
+				}
+				interval = min(interval, time.Minute)
+			case r.Measured.After(s.r.Measured):
+				s.record(r, now)
+				if c.WhatsApp != nil && alerts.observe(c, r, startup) {
+					dirty = true
+					saveQueue()
+				}
+				startup = false
+			default:
 				s.mu.Lock()
 				s.failure = false
 				s.fetched = now
 				s.attempted = now
 				s.mu.Unlock()
 			}
-			if messages != nil {
-				alerts.flush(ctx, messages)
-			}
-		} else {
-			s.mu.Lock()
-			s.failure = true
-			s.attempted = now
-			s.mu.Unlock()
-			log.Print("provider measurement moved backwards")
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+			pollTimer.Reset(max(0, time.Until(started.Add(interval))))
 		}
 	}
 }

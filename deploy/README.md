@@ -50,7 +50,9 @@ umask 077
 
 Open Linked Devices on the phone and scan the terminal QR. Send `!solar` in Message Yourself, then restart the service and confirm it reconnects. If the link is revoked, stop the service and move the old session directory aside before pairing again. Run one process per session database. The whatsmeow client uses the unofficial WhatsApp Web protocol. [Whatsmeow project](https://github.com/tulir/whatsmeow)
 
-The first known grid sample sets a baseline. Later confirmed changes generate alerts. A reading at or below the threshold generates a battery alert, which rearms after a two-point recovery capped at 100%. Failed sends retry after successful telemetry polls. The latest pending grid change replaces earlier pending changes. Alert state and history are in memory, so restarting can repeat an ongoing low-battery alert.
+The first known grid sample sets a baseline. Later confirmed changes send the full status summary. After a reboot, the first usable reading is compared with the saved grid state. It sends either the resulting transition or a back-online status. Provider failures are retried every minute (or at the configured interval if shorter); successful polls use the normal interval.
+
+A reading at or below the threshold generates a battery alert, which rearms after a two-point recovery capped at 100%. The grid baseline and up to 32 queued messages are saved beside the private WhatsApp session database. Failed sends retry every minute with the same WhatsApp message ID. The API's recent reading history remains in memory. A change that begins and ends while the router is offline may be missed.
 
 ## Verify the installation
 
