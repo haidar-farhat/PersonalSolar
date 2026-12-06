@@ -26,6 +26,10 @@ secret() {
     printf '%s ' "$2" >&2
     IFS= read -r -s answer || exit 1
     printf '\n' >&2
+    if [ -z "$answer" ]; then
+        printf '%s is required.\n' "$2" >&2
+        exit 1
+    fi
     json_add_string "$1" "$answer"
 }
 
@@ -34,12 +38,21 @@ json_load "$(cat config.json)"
 json_add_string source deye
 json_add_object deye
 ask "Deye data center [eu/us, default eu]"
-json_add_string region "${answer:-eu}"
+region=${answer:-eu}
+case "$region" in eu|us) ;; *) printf 'Choose eu or us.\n' >&2; exit 1 ;; esac
+json_add_string region "$region"
 field app_id "Deye developer app ID"
 secret app_secret "Deye developer app secret"
 field email "Deye account email"
 secret password "Deye account password"
 field device_sn "Inverter serial number"
+for key in region app_id app_secret email password device_sn; do
+    json_get_var value "$key"
+    if [ -z "$value" ]; then
+        printf 'Missing Deye field: %s\n' "$key" >&2
+        exit 1
+    fi
+done
 json_close_object
 json_dump > "$candidate"
 
