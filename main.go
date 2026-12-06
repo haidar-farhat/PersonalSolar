@@ -269,6 +269,7 @@ func main() {
 	path := flag.String("config", "config.json", "configuration file")
 	pair := flag.Bool("pair-whatsapp", false, "pair WhatsApp from a private terminal and exit")
 	check := flag.Bool("check-config", false, "validate configuration and exit")
+	deyeProbe := flag.Bool("deye-probe", false, "check live Deye data and list measure points")
 	flag.Parse()
 	b, e := os.ReadFile(*path)
 	if e != nil {
@@ -277,6 +278,9 @@ func main() {
 	var c Config
 	if json.Unmarshal(b, &c) != nil || c.Token == "" || c.Poll < 1 || c.Stale < c.Poll || c.Reserve < 0 || c.Reserve > 100 || c.Capacity < 0 || c.Source == "" || c.Listen == "" {
 		log.Fatal("invalid config")
+	}
+	if *deyeProbe && c.Source != "deye" {
+		log.Fatal("Deye probe requires the Deye source")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -288,6 +292,24 @@ func main() {
 		deye, err := newDeye(*c.Deye)
 		if err != nil {
 			log.Fatal(err)
+		}
+		if *deyeProbe {
+			r, points, err := deye.latest(ctx)
+			if err != nil {
+				log.Fatal(err)
+			}
+			r, err = validateReading(c, r, time.Now())
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Printf("Deye sample received at %s\n", r.Measured.Format(time.RFC3339))
+			for _, p := range points {
+				fmt.Printf("%q: %q %q\n", p.Key, p.Value, p.Unit)
+			}
+			if err = json.NewEncoder(os.Stdout).Encode(r); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
 		provider = func(ctx context.Context) (Reading, error) {
 			r, err := deye.fetch(ctx)

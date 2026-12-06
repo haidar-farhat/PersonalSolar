@@ -32,6 +32,8 @@ For manual updates, stop the service before replacing the binary and start it ag
 
 ## DeyeCloud configuration
 
+To switch an existing installation from mock readings to live Deye, copy `deploy/configure-deye.sh` to the router and run it from a private SSH terminal with a build that supports `-deye-probe`. It checks for a fresh sample, lists the inverter's points, previews the normalized reading, and preserves the existing WhatsApp session.
+
 Use `"source": "deye"` and a `deye` object. Set `region` to `eu` or `us` for the account's data center. Enter `app_id`, `app_secret`, `email`, `password`, and inverter `device_sn`. The adapter supports email login for personal accounts, hashes the password for Deye, and caches the bearer token in memory. [Official API reference](https://developer.deyecloud.com/api) · [Official request samples](https://github.com/DeyeCloudDevelopers/deye-openapi-client-sample-code/tree/master/clientcode)
 
 Confirm the exact keys and units with Deye's device measure-points and latest-reading responses. Configure `soc_key`, `solar_key`, `load_key`, and `battery_power_key` where available. SOC is in percent. Power points must report W or kW. Set `discharge_sign` to `1` for positive battery power during discharge or `-1` for negative. For grid alerts, set an explicit status point in `grid_key`, plus its exact values in `grid_connected` and `grid_disconnected`. Leave grid mapping unset until you confirm these values. [Official device response schema](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#device_latest)

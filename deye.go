@@ -139,11 +139,16 @@ func deyeNumber(points map[string]deyePoint, key string, power bool) *float64 {
 }
 
 func (d *deyeClient) fetch(ctx context.Context) (Reading, error) {
+	r, _, err := d.latest(ctx)
+	return r, err
+}
+
+func (d *deyeClient) latest(ctx context.Context) (Reading, []deyePoint, error) {
 	c := d.config
 	for attempt := 0; attempt < 2; attempt++ {
 		if d.token == "" || time.Now().After(d.expires) {
 			if err := d.authenticate(ctx); err != nil {
-				return Reading{}, err
+				return Reading{}, nil, err
 			}
 		}
 		var reply struct {
@@ -163,10 +168,10 @@ func (d *deyeClient) fetch(ctx context.Context) (Reading, error) {
 			continue
 		}
 		if err != nil {
-			return Reading{}, err
+			return Reading{}, nil, err
 		}
 		if !reply.Success {
-			return Reading{}, errors.New("Deye latest request rejected")
+			return Reading{}, nil, errors.New("Deye latest request rejected")
 		}
 		for _, device := range reply.DeviceDataList {
 			if device.DeviceSn != c.Serial {
@@ -193,9 +198,9 @@ func (d *deyeClient) fetch(ctx context.Context) (Reading, error) {
 					r.Grid = "disconnected"
 				}
 			}
-			return r, nil
+			return r, device.DataList, nil
 		}
-		return Reading{}, errors.New("Deye inverter telemetry unavailable")
+		return Reading{}, nil, errors.New("Deye inverter telemetry unavailable")
 	}
-	return Reading{}, errors.New("Deye authorization failed")
+	return Reading{}, nil, errors.New("Deye authorization failed")
 }
