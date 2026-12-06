@@ -12,12 +12,10 @@ field() {
 }
 
 secret() {
-    tty_state=$(stty -g <&3)
-    stty -echo <&3
-    field "$1" "$2"
-    stty "$tty_state" <&3
-    tty_state=
+    printf '%s ' "$2" >&2
+    IFS= read -r -s answer <&3 || exit 1
     printf '\n' >&2
+    json_add_string "$1" "$answer"
 }
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -54,7 +52,6 @@ configure_deye() {
 }
 
 cleanup() {
-    if [ -n "$tty_state" ]; then stty "$tty_state" <&3; printf '\n' >&2; fi
     cd /
     rm -rf "$work"
 }
@@ -73,7 +70,6 @@ main() {
     exec 3<>/dev/tty
     umask 077
     work=$(mktemp -d)
-    tty_state=
     trap cleanup EXIT
     trap 'exit 1' HUP INT TERM
     cd "$work"
