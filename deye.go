@@ -47,8 +47,8 @@ func newDeye(c DeyeConfig) (*deyeClient, error) {
 	if origin == "" || c.AppID == "" || c.AppSecret == "" || c.Email == "" || c.Password == "" || c.Serial == "" {
 		return nil, errors.New("Deye requires region (eu or us), app credentials, email, password and inverter serial")
 	}
-	if c.GridKey != "" && (c.GridConnected == "" || c.GridDisconnected == "" || c.GridConnected == c.GridDisconnected) {
-		return nil, errors.New("Deye grid mapping requires two distinct state values")
+	if c.GridKey != "" && c.GridConnected == c.GridDisconnected {
+		return nil, errors.New("Deye grid mapping requires at least one distinct state value")
 	}
 	if c.BatteryKey != "" && c.DischargeSign != 1 && c.DischargeSign != -1 {
 		return nil, errors.New("Deye battery mapping requires discharge_sign of 1 or -1")
@@ -190,7 +190,7 @@ func (d *deyeClient) latest(ctx context.Context) (Reading, []deyePoint, error) {
 			if r.Discharge != nil {
 				*r.Discharge *= float64(c.DischargeSign)
 			}
-			if point, ok := points[c.GridKey]; c.GridKey != "" && ok {
+			if point, ok := points[c.GridKey]; c.GridKey != "" && ok && point.Value != "" {
 				switch point.Value {
 				case c.GridConnected:
 					r.Grid = "connected"

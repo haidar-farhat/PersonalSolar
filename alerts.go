@@ -73,9 +73,19 @@ func solarStatus(c Config, s *Store) string {
 	if s.failure || r.Measured.IsZero() || time.Since(r.Measured) > time.Duration(c.Stale)*time.Second {
 		return "PersonalSolar telemetry unavailable or stale."
 	}
-	result := fmt.Sprintf("PersonalSolar — grid %s", r.Grid)
+	label := "PersonalSolar"
+	if c.Source == "deye" {
+		label += " Deye"
+	}
+	result := fmt.Sprintf("%s — grid %s", label, r.Grid)
 	if r.SOC != nil {
 		result += fmt.Sprintf(", battery %.1f%%", *r.SOC)
+	}
+	if r.Solar != nil {
+		result += fmt.Sprintf(", solar %.0f W", *r.Solar)
+	}
+	if r.Load != nil {
+		result += fmt.Sprintf(", inverter load %.0f W", *r.Load)
 	}
 	if minutes, state := estimate(c, r, r.Discharge); state == "estimated" || state == "reserve_reached" {
 		result += fmt.Sprintf(", %v minutes to reserve", minutes)
